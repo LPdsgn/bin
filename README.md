@@ -219,7 +219,7 @@ PowerShell scripts require **PowerShell 7+** (`pwsh`, not the legacy `powershell
 | `wp-scan.ps1` | PowerShell 7.0+ (any OS) |
 | `mailchk/*.sh` | Bash 4.1+, `dig`, `nc`, `curl`, `openssl`, `xmllint` |
 
-All scripts run at user-level permissions — no `sudo`/admin required, except the pacman cache step of `cleanup-disk-linux`, which asks for `sudo` when you confirm it.
+All scripts run at user-level permissions — no `sudo`/admin required, except the pacman cache step of `cleanup-disk-linux`, which asks for `sudo` when you confirm it, and `cleanup-disk.ps1`, which self-elevates via [gsudo](https://github.com/gerardog/gsudo) for system cleanups.
 
 ## 🔒 Safety & Security
 

@@ -26,7 +26,7 @@
     .\cleanup-disk.ps1 -Drive All -DryRun
 .NOTES
     Requires PowerShell 7+. Use pwsh.exe, not powershell.exe.
-    For elevated execution: gsudo pwsh -c "$HOME\.bin\cleanup\cleanup-disk.ps1 -DryRun"
+    Self-elevates via gsudo when not running as administrator.
 #>
 
 param(
@@ -67,6 +67,22 @@ $Script:DriveStats = @{}
 if ($Help) {
     Get-Help $MyInvocation.MyCommand.Path -Detailed
     exit 0
+}
+
+# Accept "-Drive C,Z" also when passed as a single string (pwsh -File)
+if ($Drive) { $Drive = $Drive -split ',' }
+
+# Self-elevate: system cleanups (Windows\Temp, Prefetch, DISM, logs...) need admin
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    if (Get-Command gsudo -ErrorAction SilentlyContinue) {
+        $argv = @(foreach ($k in 'DryRun', 'All', 'Common') { if ($PSBoundParameters[$k]) { "-$k" } })
+        if ($Drive) { $argv += '-Drive', ($Drive -join ',') }
+        gsudo pwsh -NoProfile -File $PSCommandPath @argv
+        exit $LASTEXITCODE
+    }
+    Write-Host "Warning: not running as administrator and gsudo not found - system cleanups will fail" -ForegroundColor Yellow
 }
 
 #region Helper Functions
@@ -204,16 +220,30 @@ function Remove-SafePath {
         Write-Host ([char]0x2713) -ForegroundColor Green -NoNewline
         Write-Host " Removing: $Description $size"
 
-        try {
-            Remove-Item -Path $Path -Recurse -Force -ErrorAction Stop
+        # Empty folders instead of deleting them (keeps ACLs, e.g. Windows\Temp),
+        # and keep going past locked files instead of aborting on the first one.
+        $errs = $null
+        if (Test-Path -LiteralPath $Path -PathType Container) {
+            Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable errs
+        }
+        else {
+            Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue -ErrorVariable errs
+        }
+
+        if (-not $errs) {
             $Script:Stats.Success++
         }
-        catch {
-            $errorMsg = if ($Context) { $Context } else { "permission denied or in use" }
+        elseif (Test-IsEmpty $Path) {
+            $Script:Stats.Success++
+        }
+        else {
+            $reason = $errs[0].Exception.Message
+            if ($Context) { $reason = "$reason ($Context)" }
             Write-Host "> " -NoNewline
-            Write-Host ([char]0x2717) -ForegroundColor Red -NoNewline
-            Write-Host " Error: Could not remove $Description - $errorMsg"
-            $Script:FailedItems += "$Description - $errorMsg"
+            Write-Host ([char]0x2298) -ForegroundColor Yellow -NoNewline
+            Write-Host " Partially cleaned: $($errs.Count) item(s) skipped - $reason"
+            $Script:FailedItems += "$Description - $($errs.Count) item(s) skipped: $reason"
             $Script:Stats.Failed++
         }
     }
@@ -405,6 +435,7 @@ Write-Host ""
 Write-Host ("=" * 60) -ForegroundColor Cyan
 Write-Host "  Windows Disk Cleanup Tool - Multi-Drive Edition" -ForegroundColor Cyan
 Write-Host ("=" * 60) -ForegroundColor Cyan
+Write-Host $(if ($isAdmin) { "Running as administrator" } else { "Running WITHOUT administrator rights" }) -ForegroundColor ($isAdmin ? 'Green' : 'Yellow')
 Write-Host ""
 
 if ($DryRun) {
@@ -525,7 +556,10 @@ foreach ($currentDrive in $SelectedDriveLetters) {
 
         # 2. Windows Update Cache
         if (Confirm-Action "Clean Windows Update cache on ${currentDrive}: (requires admin)?") {
+            # Update services keep the download cache open
+            if (-not $DryRun) { Stop-Service wuauserv, bits -Force -ErrorAction SilentlyContinue }
             Remove-SafePath "$WindowsPath\SoftwareDistribution\Download" "Windows Update Download Cache" "May require administrator rights"
+            if (-not $DryRun) { Start-Service wuauserv, bits -ErrorAction SilentlyContinue }
         }
 
         # 3. Windows Prefetch
@@ -619,13 +653,48 @@ foreach ($currentDrive in $SelectedDriveLetters) {
             Remove-SafePath "$WindowsPath\SoftwareDistribution\DataStore\Logs" "Update DataStore Logs" "May require admin"
         }
 
-        # 10. Windows Installer info
-        if (Confirm-Action "Analyze Windows Installer folder on ${currentDrive}:?") {
-            Write-Host "> " -NoNewline
-            Write-Host "Note:" -ForegroundColor Yellow -NoNewline
-            Write-Host " The Windows Installer folder can be large."
+        # 10. Windows Installer orphans (read-only analysis)
+        if (Confirm-Action "Analyze Windows Installer folder on ${currentDrive}: for orphaned packages?") {
             Write-Host ">   Location: $WindowsPath\Installer - Current size: $(Get-FolderSize "$WindowsPath\Installer")"
-            Write-Host ">   Manual cleanup with PatchCleaner is recommended for safety."
+            $wi = New-Object -ComObject WindowsInstaller.Installer
+            $used = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            # "s-1-1-0" = all users (needs admin); otherwise only the current user's per-user installs are seen
+            $sid = 's-1-1-0'
+            try { $null = $wi.ProductsEx('', $sid, 7) } catch { $sid = '' }
+            foreach ($p in $wi.ProductsEx('', $sid, 7)) { try { [void]$used.Add($p.InstallProperty('LocalPackage')) } catch {} }
+            foreach ($p in $wi.PatchesEx('', $sid, 7, 15)) { try { [void]$used.Add($p.PatchProperty('LocalPackage')) } catch {} }
+
+            $orphans = @(Get-ChildItem -Path "$WindowsPath\Installer\*" -Include *.msi, *.msp -File -Force -ErrorAction SilentlyContinue |
+                Where-Object { -not $used.Contains($_.FullName) } | Sort-Object Length -Descending)
+            $orphanBytes = ($orphans | Measure-Object Length -Sum).Sum ?? 0
+
+            Write-Host "> " -NoNewline
+            Write-Host "Orphaned packages:" -ForegroundColor Yellow -NoNewline
+            Write-Host " $($orphans.Count) file(s), $(Format-ByteSize $orphanBytes) (referenced: $($used.Count))"
+            if (-not $sid) {
+                Write-Host ">   Not admin: other users' per-user installs can't be seen, so some 'orphans' may still be in use" -ForegroundColor Yellow
+            }
+            foreach ($f in $orphans | Select-Object -First 10) {
+                $name = try {
+                    if ($f.Extension -eq '.msp') {
+                        # 32 = msiOpenDatabaseModePatchFile
+                        $v = $wi.OpenDatabase($f.FullName, 32).OpenView('SELECT `Value` FROM `MsiPatchMetadata` WHERE `Property`=''DisplayName''')
+                        $null = $v.Execute(); $r = $v.Fetch(); if ($r) { $r.StringData(1) }
+                    }
+                    else {
+                        $si = $wi.SummaryInformation($f.FullName, 0)
+                        $si.Property(3) ? $si.Property(3) : $si.Property(2)   # Subject, else Title
+                    }
+                } catch { $null }
+                $name = ($name ?? '?') -replace '\s+', ' '
+                Write-Host (">   {0,-16} {1,9}  {2}" -f $f.Name, (Format-ByteSize $f.Length), $name) -NoNewline
+                if ($name -match 'Acrobat') { Write-Host "  <- often misreported, PatchCleaner excludes it" -ForegroundColor Yellow }
+                else { Write-Host "" }
+            }
+            if ($orphans.Count -gt 0) {
+                Write-Host ">   Nothing deleted. To reclaim space, MOVE them elsewhere (PatchCleaner, or by hand) and keep a backup."
+            }
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wi)
             $Script:Stats.Skipped++
         }
 
