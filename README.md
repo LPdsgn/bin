@@ -22,6 +22,7 @@ This repository (`~/.bin`) contains practical command-line tools for everyday sy
 | [🔧 WP-CLI Wrapper](wp/) | macOS/Linux + Windows | Portable `wp-cli.phar` launcher |
 | [🛡️ WP Security Scanner](wp-scan/) | macOS/Linux (Bash) + Windows (PowerShell) | Scans WordPress PHP/JS files for malware patterns |
 | [📧 Mail Check](mailchk/) | macOS/Linux | SMTP reachability probe and mail settings discovery |
+| [🕸️ Site Downloader](sitedl/) | macOS/Linux | Mirrors a website for offline browsing into a folder picked with fzf |
 
 ---
 
@@ -149,6 +150,21 @@ create-llmstxt https://docs.example.com --no-full-text --output-dir ./out
 ```
 
 Requires `uv` (installed automatically) and a Firecrawl API key. [📚 Full Documentation](create-llmstxt-py/README.md)
+
+---
+
+### 🕸️ [Site Downloader](sitedl/)
+
+Mirrors a whole website for offline browsing (HTML, CSS, JS, images) with `wget --mirror`, after picking the destination folder with fzf. Type a name that matches nothing to create a new folder.
+
+**Quick Start:**
+```bash
+sitedl https://example.com
+sitedl --zip https://example.com                  # folder + example.com.zip
+sitedl example.com/docs/ --wait=1 --random-wait   # extra options go to wget
+```
+
+Requires `fzf` and GNU `wget` (`zip` or `bsdtar` for `--zip`). Root of the picker: `$SITEDL_ROOT`, else your Downloads folder. [📚 Full Documentation](sitedl/README.md)
 
 ---
 

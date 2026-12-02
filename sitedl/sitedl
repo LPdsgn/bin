@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+
+# Mirror a whole website for offline browsing (HTML, CSS, JS, images), picking
+# the destination folder with fzf before downloading. Same wget call as
+# AhmadIbrahiim/Website-downloader, without the web server around it.
+#
+# Usage: sitedl [-z|--zip] <url> [extra wget options...]
+#   -z, --zip     also pack the mirror into <host>.zip next to its folder
+#   SITEDL_ROOT   root of the destination picker (default: XDG Downloads folder)
+#
+# In the picker, Enter on "." saves into the root itself; typing a name that
+# matches nothing creates that folder.
+
+set -uo pipefail
+
+usage() {
+    cat >&2 <<EOF
+Usage: ${0##*/} [-z|--zip] <url> [extra wget options...]
+
+Mirrors <url> for offline browsing into a folder picked with fzf.
+Root of the picker: \$SITEDL_ROOT, else your Downloads folder.
+
+  -z, --zip   also pack the mirror into <host>.zip next to its folder
+
+Examples:
+  ${0##*/} https://example.com
+  ${0##*/} --zip https://example.com
+  ${0##*/} example.com/docs/ --wait=1 --random-wait
+  SITEDL_ROOT=~/Archive ${0##*/} https://example.com
+EOF
+    exit 1
+}
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+zip=0
+while (( $# )); do
+    case $1 in
+        -z|--zip) zip=1; shift ;;
+        -h|--help) usage ;;
+        *) break ;;
+    esac
+done
+(( $# == 0 )) && usage
+
+url=$1
+shift
+case $url in
+    http://*|https://*) ;;
+    *://*) die "only http(s) URLs are supported: $url" ;;
+    *) url="https://$url" ;;
+esac
+
+command -v fzf >/dev/null || die "fzf not found (Arch: pacman -S fzf, macOS: brew install fzf)"
+# BusyBox wget (Alpine, some minimal images) lacks the mirroring options.
+wget --version 2>/dev/null | head -1 | grep -q 'GNU Wget' \
+    || die "GNU wget not found (Arch: pacman -S wget, macOS: brew install wget)"
+# Checked before downloading, so a missing tool does not waste a long mirror.
+if (( zip )); then
+    command -v zip >/dev/null || command -v bsdtar >/dev/null \
+        || die "--zip needs zip or bsdtar (Arch: pacman -S zip, macOS: built in)"
+fi
+
+# An explicit SITEDL_ROOT that does not exist is an error, not a reason to
+# fall back silently: the mirror would land somewhere the user did not ask for.
+if [[ -n ${SITEDL_ROOT:-} ]]; then
+    root=$SITEDL_ROOT
+    [[ -d $root ]] || die "destination root not found: $root (check SITEDL_ROOT, or mkdir -p it)"
+else
+    root=$(xdg-user-dir DOWNLOAD 2>/dev/null || true)
+    [[ -n $root && -d $root ]] || root="$HOME/Downloads"
+    [[ -d $root ]] || die "destination root not found: $root (set SITEDL_ROOT)"
+fi
+
+# --print-query prints the typed text first and the selection second, so a
+# name that matches nothing can become a new folder.
+picked=$( { echo .; cd "$root" && find . -mindepth 1 -maxdepth 2 -type d ! -path '*/.*' \
+    | sed 's|^\./||' | sort; } \
+    | fzf --prompt='Destination> ' --header="Root: $root  (type a new name to create it)" \
+          --height=60% --reverse --no-multi --print-query)
+status=$?
+(( status == 130 )) && exit 1    # Esc or Ctrl-C
+
+query=$(sed -n 1p <<<"$picked")
+choice=$(sed -n 2p <<<"$picked")
+[[ -z $choice ]] && choice=$query
+[[ -z $choice ]] && die "no destination chosen"
+[[ $choice == /* || /$choice/ == */../* ]] && die "destination must stay inside $root: $choice"
+
+dest="$root"
+[[ $choice != . ]] && dest="$root/$choice"
+mkdir -p "$dest" || die "cannot create $dest"
+
+echo "Mirroring $url into: $dest"
+wget --mirror --convert-links --adjust-extension --page-requisites --no-parent \
+     --no-verbose --directory-prefix="$dest" "$@" "$url"
+rc=$?
+
+# wget names the folder after the host (with the port, if one was given).
+authority=$(sed -E 's#^[a-z]+://([^/?#]*).*#\1#; s#^.*@##' <<<"$url" | tr '[:upper:]' '[:lower:]')
+site=
+for candidate in "$dest/$authority" "$dest/${authority%%:*}"; do
+    [[ -d $candidate ]] && { site=$candidate; break; }
+done
+
+# Exit code 8 (server errors) is common on real sites: a few missing assets
+# should not hide a mirror that did download. Trust the files, not the code.
+if [[ -z $site || -z $(find "$site" -type f -print -quit) ]]; then
+    die "nothing was downloaded from $url (wget exit code $rc)"
+fi
+(( rc )) && echo "wget exited with code $rc: some files were skipped (server errors, robots.txt)." >&2
+
+echo "Saved to: $site"
+[[ -f $site/index.html ]] && echo "Open:     $site/index.html"
+
+if (( zip )); then
+    # Start from scratch: zip -r on an existing archive would keep files that
+    # the updated mirror no longer has. The folder stays, the zip sits next to it.
+    archive="$site.zip"
+    rm -f "$archive"
+    name=${site##*/}
+    if command -v zip >/dev/null; then
+        (cd "$(dirname "$site")" && zip -rq "$name.zip" "$name")
+    else
+        (cd "$(dirname "$site")" && bsdtar -a -cf "$name.zip" "$name")
+    fi || die "could not create $archive"
+    echo "Zip:      $archive"
+fi
+exit 0
