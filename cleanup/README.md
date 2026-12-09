@@ -149,21 +149,21 @@ The script automatically sets:
 
 | Category | What runs | `--common` |
 |----------|-----------|:---:|
-| **BleachBit** | `bleachbit --clean --preset` with the cleaners saved in `~/.config/bleachbit/bleachbit.ini` (browser/app caches, thumbnails, trash). Skipped if no preset is saved or the GUI is open | ✓ |
-| **Python** | `uv cache clean`. Skipped while a `uv`/`uvx` process is running (it holds the cache lock and runs from the cache) | ✓ |
+| **BleachBit** | `bleachbit --clean --preset` with the cleaners saved in `~/.config/bleachbit/bleachbit.ini` (browser/app caches, thumbnails, trash). Skipped if no preset is saved or the GUI is open. Keep BleachBit's `pacman` cleaner off: it runs `paccache -rk0` without root | ✓ |
+| **Python** | `uv cache clean`. If a `uv`/`uvx` process is running (it holds the cache lock and runs from the cache) it lists them and asks to use `--force`: skipped with `--common`, forced with `--all` | ✓ |
 | **AUR build caches** | `~/.cache/paru/clone`, `~/.cache/makepkg`, `~/.cache/Shelly` | ✓ |
 | **pacman cache** | `paccache -rk2` (keep 2 versions) + `paccache -ruk0` (drop uninstalled). Needs `sudo` | ✓ |
-| **Node** | `npm cache clean`, `pnpm store prune`, `~/.bun/install/cache` | ✓ |
+| **Node** | `npm cache clean`, `pnpm store prune` on `~/.local/share/pnpm/store` (the store on `/`), `~/.cache/pnpm` metadata, `~/.bun/install/cache` | ✓ |
 | **Apps** | Spotify cache, winetricks downloads | ✓ |
-| **Docker** | `docker image prune -a` (all images not used by a container) | prompt |
-| **Java** | `~/.gradle/caches`, `~/.m2/repository` | prompt |
+| **Docker** | `docker image prune -a` (all images not used by a container) + `docker builder prune` (unused build cache) | prompt |
+| **Java/Dart** | `~/.gradle/caches`, `~/.m2/repository`, `~/.dartServer` (analysis server cache) | prompt |
 | **Rust** | `~/.cargo/registry`, `~/.cargo/git` (never `~/.cargo/bin`) | prompt |
 
 Deliberately never touched:
 
 - `~/.cache/rclone` — VFS cache of active rclone mounts; may hold writes not yet uploaded
 - `~/.cache/chroma` — claude-mem search index
-- Browser profiles, cookies, sessions — BleachBit preset only selects caches
+- Browser profiles, cookies, sessions — BleachBit preset only selects caches; `~/.cache/ms-playwright-mcp` holds Playwright MCP Chrome profiles
 - `~/.claude` sessions, file history and plugin cache
 - `/tmp` — tmpfs, cleared on reboot
 

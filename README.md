@@ -31,7 +31,7 @@ This repository (`~/.bin`) contains practical command-line tools for everyday sy
 Comprehensive, interactive disk space cleaner that safely removes caches and temporary files. Ships two implementations sharing the same feature set:
 
 - `cleanup-disk` (Bash) — macOS: Xcode DerivedData, browser caches, package manager caches, Homebrew, iOS simulators, Claude Code scratchpads, and more
-- `cleanup-disk-linux` (Bash) — Arch/CachyOS: BleachBit preset, uv, AUR build caches, pacman cache, Node, Docker, Gradle, Cargo
+- `cleanup-disk-linux` (Bash) — Arch/CachyOS: BleachBit preset, uv, AUR build caches, pacman cache, Node, Docker, Gradle, Dart, Cargo
 - `cleanup-disk.ps1` (PowerShell 7+) — Windows: same categories adapted for Windows, plus multi-drive selection (`-Drive C,D`, `-Drive All`)
 
 **Quick Start:**

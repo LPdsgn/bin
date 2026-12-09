@@ -9,7 +9,8 @@
 #   -h, --help       Show this help message
 #
 # Never touched: ~/.cache/rclone (VFS cache of active Google Drive mounts),
-# ~/.cache/chroma (claude-mem index), browser profiles, ~/.claude sessions.
+# ~/.cache/chroma (claude-mem index), browser profiles (incl. ~/.cache/ms-playwright-mcp),
+# ~/.claude sessions.
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -188,11 +189,17 @@ fi
 # 2. Python uv cache
 if is_tool_installed "uv"; then
     if confirm_common "Clean uv cache $(show_size "$HOME/.cache/uv")?"; then
-        # A running uvx tool (e.g. chroma-mcp for claude-mem) holds the cache lock
-        # and runs from the cache itself: cleaning would break it. Skip instead of waiting 300s.
+        # A running uvx tool (e.g. an MCP server of a Claude session) holds the cache lock
+        # and runs from the cache itself: only --force gets past it, and may break that tool.
         if pgrep -x uv > /dev/null; then
-            echo -e "> ${YELLOW}⊘${NC} uv cache - a uv/uvx process is running ($(pgrep -x uv | head -1 | xargs ps -o args= -p | cut -c1-60)...), skipping"
-            STATS_SKIPPED=$((STATS_SKIPPED + 1))
+            echo -e "> ${YELLOW}!${NC} uv/uvx processes running:"
+            pgrep -x uv | xargs ps -o args= -p | cut -c1-80 | sed 's/^/    /'
+            if confirm "Force with --force? Those MCP servers may break until their session restarts"; then
+                run_cmd "uv cache clean --force" uv cache clean --force -q
+            else
+                echo -e "> ${YELLOW}⊘${NC} uv cache - in use, skipping (close Claude sessions/MCP clients and rerun)"
+                STATS_SKIPPED=$((STATS_SKIPPED + 1))
+            fi
         else
             run_cmd "uv cache clean" env UV_LOCK_TIMEOUT=10 uv cache clean -q
         fi
@@ -223,7 +230,11 @@ fi
 if is_tool_installed "npm" || is_tool_installed "pnpm" || is_tool_installed "bun"; then
     if confirm_common "Clean Node package manager caches (npm, pnpm, bun)?"; then
         is_tool_installed "npm" && run_cmd "npm cache clean --force" npm cache clean --force --silent
-        is_tool_installed "pnpm" && run_cmd "pnpm store prune" pnpm store prune --silent
+        # pnpm picks the store of the cwd's filesystem: target the one on / explicitly
+        # (projects on the external Models disk use their own store there)
+        is_tool_installed "pnpm" && run_cmd "pnpm store prune (~/.local/share/pnpm/store)" \
+            pnpm store prune --silent --store-dir "$HOME/.local/share/pnpm/store"
+        safe_remove "$HOME/.cache/pnpm" "pnpm metadata cache"
         # `bun pm cache rm` refuses to run outside a project with a package.json
         safe_remove "$HOME/.bun/install/cache" "bun install cache"
     fi
@@ -237,21 +248,25 @@ fi
 
 # 7. Docker images not used by any container
 if is_tool_installed "docker" && docker info > /dev/null 2>&1; then
-    if confirm "Remove ALL Docker images not used by a container? (docker image prune -a)"; then
+    if confirm "Remove ALL Docker images not used by a container and unused build cache? (docker image prune -a, builder prune)"; then
         if [ "$DRY_RUN" = true ]; then
-            echo -e "> ${BLUE}[DRY RUN]${NC} Docker: $(docker system df 2>/dev/null | awk 'NR==2 {print "reclaimable " $NF " " $(NF-1)}')"
+            docker system df --format '{{.Type}}: reclaimable {{.Reclaimable}}' 2>/dev/null \
+                | grep -E '^(Images|Build Cache)' \
+                | while read -r line; do echo -e "> ${BLUE}[DRY RUN]${NC} Docker $line"; done
             STATS_SUCCESS=$((STATS_SUCCESS + 1))
         else
             run_cmd "docker image prune -af" docker image prune -af
+            run_cmd "docker builder prune -f" docker builder prune -f
         fi
     fi
 fi
 
-# 8. Java build tool caches
-if [ -d "$HOME/.gradle/caches" ] || [ -d "$HOME/.m2/repository" ]; then
-    if confirm "Clean Java build tool caches (Gradle, Maven)?"; then
+# 8. Java/Dart build tool caches
+if [ -d "$HOME/.gradle/caches" ] || [ -d "$HOME/.m2/repository" ] || [ -d "$HOME/.dartServer" ]; then
+    if confirm "Clean Java/Dart build tool caches (Gradle, Maven, Dart analysis server)?"; then
         safe_remove "$HOME/.gradle/caches" "Gradle cache"
         safe_remove "$HOME/.m2/repository" "Maven repository cache"
+        safe_remove "$HOME/.dartServer" "Dart analysis server cache"
     fi
 fi
 
