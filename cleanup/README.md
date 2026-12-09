@@ -149,7 +149,7 @@ The script automatically sets:
 
 | Category | What runs | `--common` |
 |----------|-----------|:---:|
-| **BleachBit** | `bleachbit --clean --preset` with the cleaners saved in `~/.config/bleachbit/bleachbit.ini` (browser/app caches, thumbnails, trash). Skipped if no preset is saved or the GUI is open. Keep BleachBit's `pacman` cleaner off: it runs `paccache -rk0` without root | ✓ |
+| **BleachBit** | `bleachbit --clean --preset` with the cleaners saved in `~/.config/bleachbit/bleachbit.ini` (browser/app caches, thumbnails, trash). Skipped if no preset is saved or the GUI is open. Keep these BleachBit cleaners off: `pacman` (runs `paccache -rk0` without root), `deepscan` (walks all of `~`, rclone mounts in `~/Cloud` included), `system.tmp` (`/tmp` is tmpfs, so no disk gain, and it deletes any closed file there, running Claude sessions' files included) | ✓ |
 | **Python** | `uv cache clean`. If a `uv`/`uvx` process is running (it holds the cache lock and runs from the cache) it lists them and asks to use `--force`: skipped with `--common`, forced with `--all` | ✓ |
 | **AUR build caches** | `~/.cache/paru/clone`, `~/.cache/makepkg`, `~/.cache/Shelly` | ✓ |
 | **pacman cache** | `paccache -rk2` (keep 2 versions) + `paccache -ruk0` (drop uninstalled). Needs `sudo` | ✓ |
