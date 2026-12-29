@@ -157,7 +157,9 @@ The script automatically sets:
 | **Apps** | Spotify cache, winetricks downloads | ✓ |
 | **Docker** | `docker image prune -a` (all images not used by a container) + `docker builder prune` (unused build cache) | prompt |
 | **Java/Dart** | `~/.gradle/caches`, `~/.m2/repository`, `~/.dartServer` (analysis server cache) | prompt |
-| **Rust** | `~/.cargo/registry`, `~/.cargo/git` (never `~/.cargo/bin`) | prompt |
+| **Rust** | `target/` build dirs under `~/repos` (found by cargo's `CACHEDIR.TAG`, so other dirs named `target` are left alone), then `~/.cargo/registry`, `~/.cargo/git` (never `~/.cargo/bin`) | prompt |
+| **psd** | `psd clean`: deletes every `*-crashrecovery-*` copy that profile-sync-daemon leaves next to a browser profile after an unclean shutdown, recent ones included | prompt |
+| **Snapshots** | Report only: lists snapper snapshots of `/` with no cleanup algorithm (taken by hand, they never expire) older than 30 days, with the command to delete them. Needs `sudo`, deletes nothing | ✓ |
 
 Deliberately never touched:
 

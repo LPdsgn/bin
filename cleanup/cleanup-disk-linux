@@ -270,11 +270,48 @@ if [ -d "$HOME/.gradle/caches" ] || [ -d "$HOME/.m2/repository" ] || [ -d "$HOME
     fi
 fi
 
-# 9. Rust toolchain caches
+# 9. Rust build output and toolchain caches
 if is_tool_installed "cargo"; then
+    if confirm "Clean Rust build output (target/ dirs under ~/repos, rebuilt on next build)?"; then
+        # cargo marks its target dirs with CACHEDIR.TAG: other dirs named "target" are left alone
+        while IFS= read -r tag; do
+            target_dir=$(dirname "$tag")
+            safe_remove "$target_dir" "Rust target: ${target_dir#"$HOME"/}"
+        done < <(find "$HOME/repos" -maxdepth 4 -path '*/target/CACHEDIR.TAG' 2>/dev/null)
+    fi
     if confirm "Clean Rust caches (cargo registry and git dependencies, re-downloaded on next build)?"; then
         safe_remove "$HOME/.cargo/registry" "Cargo registry (index, cache, src)"
         safe_remove "$HOME/.cargo/git" "Cargo git dependencies (db, checkouts)"
+    fi
+fi
+
+# 10. profile-sync-daemon crash-recovery copies of browser profiles (kept forever after an unclean shutdown)
+if is_tool_installed "psd"; then
+    if confirm "Delete ALL psd crash-recovery copies of browser profiles (recent ones included)?"; then
+        run_cmd "psd clean" psd clean
+    fi
+fi
+
+# 11. Manual snapper snapshots (report only, deletes nothing)
+# Snapshots taken by hand have no cleanup algorithm: they never expire and keep old
+# versions of / alive, out of sight of du. Deleting them stays a manual decision.
+if is_tool_installed "snapper"; then
+    if confirm_common "List manual snapper snapshots older than 30 days? (needs sudo, deletes nothing)"; then
+        cutoff=$(date -d '30 days ago' '+%Y-%m-%d %H:%M:%S')
+        # shortcut: only the "root" config, loop over `snapper list-configs` if /home gets one
+        if snapshots=$(sudo snapper --iso --csvout -c root list --columns number,cleanup,date,description 2>/dev/null); then
+            old_snapshots=$(echo "$snapshots" | awk -F, -v cutoff="$cutoff" 'NR > 1 && $1 != 0 && $2 == "" && $3 < cutoff')
+            if [ -n "$old_snapshots" ]; then
+                echo -e "> ${YELLOW}!${NC} Manual snapshots older than 30 days (they never expire):"
+                # the description is the last column and may contain commas: print it whole
+                echo "$old_snapshots" | awk -F, '{d = $0; sub(/^[^,]*,[^,]*,[^,]*,/, "", d); print "    #" $1 "  " $3 "  " d}'
+                echo "  Delete with: sudo snapper -c root delete --sync <numbers>"
+            else
+                echo -e "> ${GREEN}✓${NC} No manual snapper snapshots older than 30 days"
+            fi
+        else
+            echo -e "> ${YELLOW}⊘${NC} snapper - could not list snapshots, skipping"
+        fi
     fi
 fi
 
